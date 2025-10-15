@@ -5,10 +5,38 @@ from datetime import datetime
 from config import TIME_INTERVAL_HOURS
 
 def calculate_energy(readings):
-    """Calculate energy usage (kWh) per appliance"""
-    usage = defaultdict(float)
+    """Calculate energy usage (kWh) per appliance using an event-based method.
+
+    We assume `readings` is a list of dicts with keys: appliance_id, power_watts, timestamp
+    (timestamp may be ISO string). We compute energy by summing (power_kW * duration_hours)
+    between consecutive readings for the same appliance. If an appliance's last reading
+    has no following reading in the window, we ignore the trailing open interval (or you
+    can optionally use a fixed window end).
+    """
+    # Organize readings per appliance and sort by timestamp ascending
+    per_appliance = defaultdict(list)
     for r in readings:
-        usage[r['appliance_id']] += (r['power_watts'] / 1000) * TIME_INTERVAL_HOURS
+        aid = r.get('appliance_id')
+        ts = r.get('timestamp')
+        if isinstance(ts, str):
+            try:
+                ts = datetime.fromisoformat(ts)
+            except Exception:
+                continue
+        if aid and isinstance(ts, datetime):
+            per_appliance[aid].append((ts, r.get('power_watts', 0)))
+
+    usage = defaultdict(float)
+    for aid, entries in per_appliance.items():
+        entries.sort(key=lambda x: x[0])
+        # compute energy between consecutive points
+        for i in range(len(entries) - 1):
+            t0, p0 = entries[i]
+            t1, _ = entries[i + 1]
+            duration_hours = (t1 - t0).total_seconds() / 3600.0
+            energy_kwh = (p0 / 1000.0) * duration_hours
+            usage[aid] += energy_kwh
+
     return dict(usage)
 
 
@@ -52,9 +80,32 @@ def is_in_time_range(hour, start, end):
 
 
 def group_by_hour(readings):
-    """Return hourly kWh usage dict"""
-    usage_by_hour = defaultdict(float)
+    """Aggregate energy into hourly buckets using event durations.
+
+    This uses the same event-based approach as calculate_energy but attributes
+    each interval's energy to the hour in which the interval start falls.
+    """
+    # Build per-appliance sorted entries
+    per_appliance = defaultdict(list)
     for r in readings:
-        ts = datetime.fromisoformat(r["timestamp"])
-        usage_by_hour[ts.hour] += (r["power_watts"] / 1000) * TIME_INTERVAL_HOURS
+        ts = r.get('timestamp')
+        if isinstance(ts, str):
+            try:
+                ts = datetime.fromisoformat(ts)
+            except Exception:
+                continue
+        if not isinstance(ts, datetime):
+            continue
+        per_appliance[r['appliance_id']].append((ts, r.get('power_watts', 0)))
+
+    usage_by_hour = defaultdict(float)
+    for entries in per_appliance.values():
+        entries.sort(key=lambda x: x[0])
+        for i in range(len(entries) - 1):
+            t0, p0 = entries[i]
+            t1, _ = entries[i + 1]
+            duration_hours = (t1 - t0).total_seconds() / 3600.0
+            energy_kwh = (p0 / 1000.0) * duration_hours
+            usage_by_hour[t0.hour] += energy_kwh
+
     return dict(usage_by_hour)

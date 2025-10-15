@@ -6,7 +6,7 @@ from datetime import datetime
 import json
 
 from config import APPLIANCE_NAMES, COST_PER_KWH
-from storage import add_reading, get_readings
+from storage import add_reading, get_readings, get_latest_status, set_meter_initial, get_meter_initials, get_readings_since
 from utils import (
     calculate_energy,
     latest_by_appliance,
@@ -57,10 +57,23 @@ def set_appliance_state():
 @app.route('/stream', methods=['POST'])
 def receive_data():
     data = request.get_json()
+    print(f"[STREAM] Received payload: {data}")
     if data and 'power_watts' in data and 'appliance_id' in data:
+        # set timestamp as ISO string; storage will convert to datetime
         data['timestamp'] = datetime.now().isoformat()
-        add_reading(data)   # ✅ use storage helper
-        return jsonify({"status": "success"}), 200
+        inserted = add_reading(data)   # ✅ use storage helper
+        print(f"[STREAM] add_reading returned: {inserted}")
+        if inserted is not None:
+            return jsonify({"status": "success", "id": str(inserted)}), 200
+        else:
+            return jsonify({"status": "error", "message": "db_failed"}), 500
+    print("[STREAM] Invalid payload")
+    return jsonify({"status": "error", "message": "invalid_payload"}), 400
+
+
+@app.route('/health')
+def health():
+    return jsonify({"status": "ok"}), 200
     
 @app.route('/data')
 def get_data():
@@ -86,10 +99,9 @@ def daily_counters():
 
 @app.route("/current_usage")
 def current_usage():
-    readings = get_readings()
-    latest = latest_by_appliance(readings)
+    latest = get_latest_status()
     data = {
-        APPLIANCE_NAMES[appliance]: r["power_watts"]
+        APPLIANCE_NAMES[appliance]: r.get("power_watts", 0)
         for appliance, r in latest.items()
     }
     return jsonify(data)
@@ -203,6 +215,73 @@ def get_waste_alerts():
 
     return jsonify({"alerts": alerts})
 
+
+@app.route('/meter/init', methods=['POST'])
+def meter_init():
+    """Set initial meter reading for an appliance.
+
+    Expected JSON: { "appliance_id": "appliance_1", "initial_kwh": 123.45 }
+    """
+    data = request.get_json() or {}
+    aid = data.get('appliance_id')
+    initial = data.get('initial_kwh')
+    if not aid or initial is None:
+        return jsonify({"status": "error", "message": "missing_fields"}), 400
+    try:
+        ok = set_meter_initial(aid, float(initial))
+        if ok:
+            return jsonify({"status": "ok"}), 200
+        else:
+            return jsonify({"status": "error", "message": "db_failed"}), 500
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@app.route('/meter')
+def meter_reading():
+    """Return current meter reading(s): initial + computed energy from readings.
+
+    Returns JSON: { appliance_id: { initial_kwh, added_kwh, total_kwh } }
+    and an aggregated total under key "total".
+    """
+    initials = get_meter_initials()
+    result = {}
+    total = 0.0
+
+    now = datetime.now()
+    # calculate added_kwh per-meter since its initial timestamp
+    for aid, doc in initials.items():
+        init = float(doc.get('initial_kwh', 0.0))
+        ts = doc.get('timestamp')
+        # fetch readings since timestamp
+        readings_since = get_readings_since(ts, appliance_id=aid)
+        added = calculate_energy(readings_since).get(aid, 0.0)
+
+        # add open interval energy from latest_status for this appliance (if any)
+        try:
+            latest = get_latest_status().get(aid)
+            if latest:
+                lts = latest.get('timestamp')
+                if isinstance(lts, str):
+                    lts_dt = datetime.fromisoformat(lts)
+                else:
+                    lts_dt = lts
+                duration_h = max(0.0, (now - lts_dt).total_seconds() / 3600.0)
+                pw = latest.get('power_watts', 0)
+                added += (pw / 1000.0) * duration_h
+        except Exception:
+            pass
+
+        total_kwh = init + added
+        result[aid] = {"initial_kwh": round(init, 3), "added_kwh": round(added, 3), "total_kwh": round(total_kwh, 3)}
+        total += total_kwh
+
+    # If there are meters not initialized but present in energy readings, include them too
+    # (rare for 'home' mode)
+    # add aggregated total
+    result['total'] = round(total, 3)
+    return jsonify(result)
+
 @app.route('/saving_tips')
 def get_saving_tips():
     time_interval_hours = 5 / 3600
@@ -228,12 +307,34 @@ def dashboard_summary():
     """Aggregate multiple summaries into one call"""
     readings = get_readings()
 
-    # Current usage
-    latest = latest_by_appliance(readings)
-    current = {APPLIANCE_NAMES[a]: r["power_watts"] for a, r in latest.items()}
+    # Current usage - use latest_status so skipped zero readings still update current state
+    latest = get_latest_status()
+    current = {APPLIANCE_NAMES.get(a, a): r.get("power_watts", 0) for a, r in latest.items()}
 
     # Advanced summary
     energy_usage = calculate_energy(readings)
+    # Add open interval energy from latest reading to now so single recent readings show up
+    try:
+        now = datetime.now()
+        for aid, latest_read in latest.items():
+            try:
+                ts = latest_read.get('timestamp')
+                if isinstance(ts, str):
+                    ts_dt = datetime.fromisoformat(ts)
+                elif isinstance(ts, datetime):
+                    ts_dt = ts
+                else:
+                    continue
+                # duration in hours from last recorded timestamp to now
+                duration_h = max(0.0, (now - ts_dt).total_seconds() / 3600.0)
+                pw = latest_read.get('power_watts', 0)
+                add_kwh = (pw / 1000.0) * duration_h
+                # aid here is appliance_id; energy_usage keys are appliance_id
+                energy_usage[aid] = energy_usage.get(aid, 0) + add_kwh
+            except Exception:
+                continue
+    except Exception:
+        pass
     total = sum(energy_usage.values())
     advanced = {
         "usage_kwh": {APPLIANCE_NAMES[a]: round(v, 3) for a, v in energy_usage.items()},

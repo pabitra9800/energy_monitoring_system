@@ -213,58 +213,97 @@
   </header>
 
   <div class="container">
-    <div class="card" style="margin-bottom: 20px;">
-      <h2>Simulate Appliance States</h2>
-      <div id="applianceSwitches">
-        <!-- Example Switch -->
-        <label>
-          <span>Fan 1</span>
-          <label class="toggle-switch">
-            <input type="checkbox" checked>
-            <span class="slider"></span>
+    <div class="card" style="margin-bottom: 20px; display:flex; gap:18px; align-items:flex-start;">
+      <div style="flex:1;">
+        <h2>Simulate Appliance States</h2>
+        <div id="applianceSwitches">
+          <!-- Example Switch -->
+          <label>
+            <span>Fan 1</span>
+            <label class="toggle-switch">
+              <input type="checkbox" checked>
+              <span class="slider"></span>
+            </label>
           </label>
-        </label>
 
-        <label>
-          <span>TV</span>
-          <label class="toggle-switch">
-            <input type="checkbox">
-            <span class="slider"></span>
+          <label>
+            <span>TV</span>
+            <label class="toggle-switch">
+              <input type="checkbox">
+              <span class="slider"></span>
+            </label>
           </label>
-        </label>
+        </div>
+      </div>
+
+      <!-- Live Meter box -->
+      <div style="width:320px;">
+        <h2>Meter — Live Reading</h2>
+        <div id="meterBox"
+          style="background:#fff; padding:12px; border-radius:8px; box-shadow:0 1px 4px rgba(0,0,0,0.06);">
+          <div style="font-size:12px; color:#666; margin-bottom:6px;">Home meter (total household)</div>
+          <!-- single total/home meter mode: appliance id 'home' is used server-side -->
+          <input type="hidden" id="meterAppliance" value="home" />
+          <div style="font-size:14px; color:#222; margin-bottom:8px;">This will represent your home's main meter total
+            (kWh)</div>
+
+          <div style="font-size:12px; color:#666; margin-bottom:6px;">Initial meter reading (kWh)</div>
+          <input id="meterInitial" type="number" step="0.001" min="0" placeholder="e.g. 123.456"
+            style="width:100%; padding:8px; margin-bottom:8px;" />
+
+          <button id="setMeterBtn"
+            style="width:100%; padding:8px; background:#00796b; color:#fff; border:none; border-radius:6px;">Set
+            initial</button>
+
+          <hr style="margin:10px 0;" />
+
+          <div style="font-size:12px; color:#666; margin-bottom:6px;">Live meter total</div>
+          <div id="meterValue" style="font-size:20px; font-weight:700;">0.000 kWh</div>
+          <div id="meterBreakdown" style="font-size:12px; color:#444; margin-top:6px;">Added: 0.000 kWh</div>
+        </div>
       </div>
     </div>
     <!-- <div class="card">
       <h2>Simulate Appliance States</h2>
       <div id="applianceSwitches"></div>
     </div> -->
-    <!-- Top Counters -->
+    <!-- Summary Grid: Total Energy + Cost and Top Consumer / Most Expensive -->
     <div class="grid grid-2">
-      <div class="card">
+      <div class="card" id="totalEnergyCard">
         <h2>Total Energy Used Today</h2>
         <p id="totalEnergyCounter" class="highlight">0.00 kWh</p>
+        <h2 style="margin-top:8px; font-size:1em">Total Cost</h2>
+        <p id="totalCostCounter" class="highlight">₹0.00</p>
       </div>
       <div class="card">
-        <h2>Most Expensive Appliance</h2>
-        <p id="mostExpensiveAppliance" class="highlight">Calculating...</p>
+        <h2>Now: Top Consumer & Most Expensive</h2>
+        <p id="topConsumer" style="margin:6px 0; font-weight:600">Loading...</p>
+        <p id="mostExpensiveAppliance" style="margin:6px 0;">Calculating...</p>
       </div>
     </div>
-    <div class="card" style="margin-top: 20px;">
-      <h2>Top Consumer (Now)</h2>
-      <p id="topConsumer" class="highlight">Loading...</p>
+
+    <!-- Top energy today & Peak hour -->
+    <div class="grid grid-2" style="margin-top:20px;">
+      <div class="card">
+        <h2>Top Energy Usage Today</h2>
+        <p id="topEnergyToday" class="highlight">Loading...</p>
+      </div>
+      <div class="card">
+        <h2>Peak Usage Hour</h2>
+        <p id="peakUsageHour" class="highlight">Loading...</p>
+      </div>
     </div>
+
+    <!-- Current usage table (Watts + kWh) -->
     <div class="card" style="margin-top: 20px;">
-      <h2>Current Usage (Watts)</h2>
+      <h2>Current Usage</h2>
       <table id="currentUsageTable">
         <tr>
           <th>Appliance</th>
           <th>Power (W)</th>
+          <th>Energy (kWh)</th>
         </tr>
       </table>
-    </div>
-    <div class="card" style="margin-top: 20px;">
-      <h2>Peak Usage Hour</h2>
-      <p id="peakUsageHour" class="highlight">Loading...</p>
     </div>
 
     <!-- Alerts -->
@@ -295,13 +334,7 @@
       </div>
     </div>
 
-    <div class="card" style="margin-top: 20px;">
-      <h2>Dashboard Summary</h2>
-      <!-- <pre id="dashboardSummary"></pre> -->
-      <div id="dashboardSummary">
-        <!-- Summary content will be injected here -->
-      </div>
-    </div>
+    <!-- Dashboard summary removed (data shown in individual cards above) -->
   </div>
 
   <script>
@@ -315,22 +348,23 @@
 
     let myChart, myPieChart;
 
-    // Energy consumption bar chart
+    // Energy consumption bar chart - uses aggregated kWh from /dashboard_summary
     function fetchData() {
-      fetch('/data')
+      fetch('/dashboard_summary')
         .then(res => res.json())
-        .then(data => { if (data.readings?.length) updateChart(data.readings); })
-        .catch(err => console.error('Error fetching data:', err));
+        .then(data => {
+          if (data.advanced_summary && data.advanced_summary.usage_kwh) {
+            updateChartFromSummary(data.advanced_summary);
+          }
+        })
+        .catch(err => console.error('Error fetching dashboard summary:', err));
     }
 
-    function updateChart(readings) {
-      const totals = {};
-      readings.forEach(r => {
-        if (!totals[r.appliance_id]) totals[r.appliance_id] = 0;
-        totals[r.appliance_id] += r.power_watts;
-      });
-      const labels = Object.keys(totals).map(id => applianceNames[id] || id);
-      const dataVals = Object.values(totals).map(v => (v * 5 / 3600 / 1000).toFixed(3)); // kWh
+    function updateChartFromSummary(advanced) {
+      // advanced.usage_kwh is expected to be {"Fan 1": 0.123, ...} (server maps names)
+      const usage = advanced.usage_kwh || {};
+      const labels = Object.keys(usage);
+      const dataVals = Object.values(usage).map(v => Number(v));
 
       if (myChart) {
         myChart.data.labels = labels;
@@ -343,36 +377,30 @@
           options: { responsive: true, scales: { y: { beginAtZero: true } } }
         });
       }
-      document.getElementById('chartTitle').innerText =
-        `Energy Consumption Breakdown (Last ${readings.length} Readings)`;
+      document.getElementById('chartTitle').innerText = `Energy Consumption Breakdown (kWh)`;
     }
 
     // Top consumer now
     function updateTopConsumer() {
-      fetch('/top_consumer')
-        .then(res => res.json())
-        .then(data => {
-          document.getElementById('topConsumer').innerText =
-            data.top_consumer ? `${data.top_consumer} (${data.power}W)` : "N/A";
-        });
+      // now handled via dashboard_summary which includes current and advanced info
     }
 
-    // Current usage table
-    function updateCurrentUsage() {
-      fetch('/current_usage')
-        .then(res => res.json())
-        .then(data => {
-          const table = document.getElementById('currentUsageTable');
-          table.innerHTML = '<tr><th>Appliance</th><th>Power (W)</th></tr>';
-          Object.entries(data).forEach(([name, power]) => {
-            const row = document.createElement('tr');
-            row.innerHTML = `<td>${name}</td><td>${power}</td>`;
-            table.appendChild(row);
-          });
-        });
+    // Current usage table (power + approximate kWh from advanced_summary)
+    function updateCurrentUsage(advanced, current) {
+      const table = document.getElementById('currentUsageTable');
+      table.innerHTML = '<tr><th>Appliance</th><th>Power (W)</th><th>Energy (kWh)</th></tr>';
+      // advanced.usage_kwh keys are appliance names
+      const usage_kwh = (advanced && advanced.usage_kwh) || {};
+      // current is a map of appliance name -> power
+      Object.entries(current || {}).forEach(([name, power]) => {
+        const kwh = usage_kwh[name] ? Number(usage_kwh[name]).toFixed(3) : '0.000';
+        const row = document.createElement('tr');
+        row.innerHTML = `<td>${name}</td><td>${power}</td><td style="text-align:right">${kwh}</td>`;
+        table.appendChild(row);
+      });
     }
 
-    // Peak usage hour
+    // Peak usage hour (kept separate)
     function updatePeakUsage() {
       fetch('/peak_usage')
         .then(res => res.json())
@@ -384,27 +412,57 @@
 
     // Advanced summary - most expensive appliance today
     function updateAdvancedSummary() {
-      fetch('/advanced_summary')
-        .then(res => res.json())
-        .then(data => {
-          const id = data.most_expensive_appliance;
-          const name = applianceNames[id] || "N/A";
-          const cost = data.appliance_costs?.[id] ? `₹${data.appliance_costs[id].toFixed(2)}` : "N/A";
-          document.getElementById('mostExpensiveAppliance').innerText = `${name} (${cost})`;
-        })
-        .catch(err => console.error('Error fetching advanced summary:', err));
+      // now handled via dashboard_summary which returns advanced_summary
     }
 
     // Daily counters + pie chart
-    function updateDailyCounters() {
-      fetch('/daily_counters')
+    // dashboard summary central function
+    function updateDashboardSummary() {
+      fetch('/dashboard_summary')
         .then(res => res.json())
         .then(data => {
-          if (!data.total_daily_energy_kwh) return;
-          document.getElementById('totalEnergyCounter').innerText = `${data.total_daily_energy_kwh.toFixed(3)} kWh`;
-          // const pieLabels = Object.keys(data.pie_chart_data);
-          const pieLabels = Object.keys(data.pie_chart_data).map(id => applianceNames[id] || id);
-          const pieData = Object.values(data.pie_chart_data);
+          const adv = data.advanced_summary || {};
+          const current = data.current_usage || {};
+
+          // total energy + cost
+          const total = adv.total_kwh || 0;
+          const total_cost = adv.total_cost || 0;
+          document.getElementById('totalEnergyCounter').innerText = `${total.toFixed(3)} kWh`;
+          document.getElementById('totalCostCounter').innerText = `₹${total_cost.toFixed(2)}`;
+
+          // top consumer & most expensive
+          const latest = current || {};
+          const latestEntries = Object.entries(latest);
+          let topNow = null;
+          if (latestEntries.length) {
+            topNow = latestEntries.reduce((a, b) => a[1] > b[1] ? a : b);
+          }
+          const topText = topNow ? `${topNow[0]} (${topNow[1]}W)` : 'N/A';
+          document.getElementById('topConsumer').innerText = topText;
+
+          // most expensive
+          const costs = adv.usage_kwh || {};
+          // adv.usage_kwh keys are appliance names; appliance costs available in advanced_summary.total_kwh and total_cost
+          // We also have top consumer from separate endpoint; for now use provided advanced summary mapping
+          // Find appliance with max energy
+          let topEnergyAppliance = null;
+          let maxEnergy = 0;
+          Object.entries(adv.usage_kwh || {}).forEach(([name, kwh]) => {
+            if (Number(kwh) > maxEnergy) { maxEnergy = Number(kwh); topEnergyAppliance = name; }
+          });
+          document.getElementById('mostExpensiveAppliance').innerText = topEnergyAppliance ? `${topEnergyAppliance} (${(maxEnergy * 6).toFixed(2)}₹)` : 'N/A';
+
+          // top energy today
+          document.getElementById('topEnergyToday').innerText = topEnergyAppliance ? `${topEnergyAppliance} - ${maxEnergy.toFixed(3)} kWh` : 'N/A';
+
+          // peak hour (server returns usage_by_hour)
+          // peak hour element is updated separately by updatePeakUsage
+
+          // charts update
+          updateChartFromSummary(adv);
+          // pie chart data
+          const pieLabels = Object.keys(adv.usage_kwh || {});
+          const pieData = Object.values(adv.usage_kwh || {}).map(v => Number(v));
           if (myPieChart) {
             myPieChart.data.labels = pieLabels;
             myPieChart.data.datasets[0].data = pieData;
@@ -413,23 +471,24 @@
             myPieChart = new Chart(document.getElementById('pieChart'), {
               type: 'doughnut',
               data: { labels: pieLabels, datasets: [{ data: pieData, backgroundColor: ['#ff6f61', '#42a5f5', '#ffca28', '#26a69a', '#7e57c2'], borderColor: '#fff', borderWidth: 2 }] },
-              options: {
-                responsive: true, cutout: '65%',
-                plugins: {
-                  datalabels: {
-                    color: '#fff', font: { weight: 'bold', size: 14 },
-                    formatter: (value, ctx) => {
-                      const sum = ctx.chart.data.datasets[0].data.reduce((a, b) => a + b, 0);
-                      return ((value / sum) * 100).toFixed(1) + "%";
-                    }
-                  }
-                }
-              },
+              options: { responsive: true, cutout: '65%' },
               plugins: [ChartDataLabels]
             });
           }
-        })
-        .catch(err => console.error('Error fetching daily counters:', err));
+
+          // current usage table with kWh
+          updateCurrentUsage(adv, current);
+
+          // alerts and tips
+          const alerts = data.alerts || [];
+          const list = document.getElementById('alertsList');
+          list.innerHTML = '';
+          if (alerts.length) alerts.forEach(msg => { const li = document.createElement('li'); li.innerText = msg; list.appendChild(li); });
+          else list.innerHTML = '<li>No current alerts 🎉</li>';
+
+          const tips = data.advanced_summary ? [] : [];
+          // fetching tips via separate endpoint remains
+        });
     }
 
     // Waste alerts
@@ -458,72 +517,7 @@
         .catch(err => console.error('Error fetching saving tips:', err));
     }
 
-    // Dashboard summary
-    function updateDashboardSummary() {
-      fetch('/dashboard_summary')
-        .then(res => res.json())
-        .then(data => {
-          const summaryDiv = document.getElementById('dashboardSummary');
-          if (!data.advanced_summary) {
-            summaryDiv.innerHTML = "<em>No summary data available.</em>";
-            return;
-          }
-
-          // Format usage breakdown
-          const usageRows = Object.entries(data.advanced_summary.usage_kwh)
-            .map(([name, kwh]) =>
-              `<tr><td>${name}</td><td style="text-align:right;">${kwh.toFixed(3)} kWh</td></tr>`
-            ).join("");
-
-          // Format current usage
-          const currentRows = Object.entries(data.current_usage)
-            .map(([name, watts]) =>
-              `<tr><td>${name}</td><td style="text-align:right;">${watts} W</td></tr>`
-            ).join("");
-
-          // Format alerts
-          const alerts = data.alerts && data.alerts.length
-            ? `<ul>${data.alerts.map(msg => `<li>⚠️ ${msg}</li>`).join("")}</ul>`
-            : "<span style='color: #388e3c; font-weight:600;'>✅ No current alerts</span>";
-
-          summaryDiv.innerHTML = `
-            <div class="summary-section">
-              <div class="summary-card">
-                <span class="summary-icon">💰</span>
-                <div>
-                  <div style="font-size:1.1em;font-weight:600;">Total Cost</div>
-                  <div style="font-size:1.4em;color:#00796b;" class="dark" style="color:#4dd0e1;">₹${data.advanced_summary.total_cost.toFixed(2)}</div>
-                </div>
-              </div>
-              <div class="summary-card">
-                <span class="summary-icon">⚡</span>
-                <div>
-                  <div style="font-size:1.1em;font-weight:600;">Total Energy Used</div>
-                  <div style="font-size:1.4em;color:#00796b;" class="dark" style="color:#4dd0e1;">${data.advanced_summary.total_kwh.toFixed(3)} kWh</div>
-                </div>
-              </div>
-            </div>
-            <div style="margin-bottom: 18px;">
-              <strong>Usage Breakdown</strong>
-              <table class="summary-table">
-                <tr><th>Appliance</th><th style="text-align:right;">Energy (kWh)</th></tr>
-                ${usageRows}
-              </table>
-            </div>
-            <div style="margin-bottom: 18px;">
-              <strong>Current Usage</strong>
-              <table class="summary-table">
-                <tr><th>Appliance</th><th style="text-align:right;">Power (W)</th></tr>
-                ${currentRows}
-              </table>
-            </div>
-            <div class="summary-alerts">
-              <strong>Alerts:</strong><br>
-              ${alerts}
-            </div>
-          `;
-        });
-    }
+    // NOTE: dashboard summary rendering is handled by updateDashboardSummary() above.
     // Dark mode toggle
     document.addEventListener('DOMContentLoaded', () => {
       const btn = document.getElementById('toggleMode');
@@ -531,8 +525,12 @@
         document.body.classList.toggle('dark');
         btn.innerText = document.body.classList.contains('dark') ? "☀️ Light Mode" : "🌙 Dark Mode";
       });
-      fetchData(); updateTopConsumer(); updateCurrentUsage(); updatePeakUsage(); updateAdvancedSummary(); updateDailyCounters(); updateAlerts(); updateTips(); updateDashboardSummary();
-      setInterval(() => { fetchData(); updateTopConsumer(); updateCurrentUsage(); updatePeakUsage(); updateAdvancedSummary(); updateDailyCounters(); updateAlerts(); updateTips(); updateDashboardSummary(); }, 5000);
+      // initialize the new unified update flow
+      updateDashboardSummary(); updatePeakUsage(); updateAlerts(); updateTips(); renderApplianceSwitches();
+      // Poll current usage more frequently for snappy UI
+      updateCurrentUsage();
+      setInterval(() => { updateDashboardSummary(); updatePeakUsage(); updateAlerts(); updateTips(); }, 5000);
+      setInterval(() => { fetch('/current_usage').then(r => r.json()).then(c => updateCurrentUsage(null, c)).catch(() => { }); }, 2000);
     });
 
     // Appliance state switches
@@ -599,7 +597,67 @@
         });
     }
 
-    document.addEventListener('DOMContentLoaded', renderApplianceSwitches);
+    // ----------------- Meter UI functions -----------------
+    function populateMeterSelect() {
+      // In total/home-meter mode we default to the 'home' id. Keep function for compatibility.
+      const sel = document.getElementById('meterAppliance');
+      if (sel) sel.value = 'home';
+    }
+
+    function setInitialMeter() {
+      const aid = document.getElementById('meterAppliance').value;
+      const val = document.getElementById('meterInitial').value;
+      if (!aid || val === '') {
+        alert('Please select an appliance and enter initial kWh');
+        return;
+      }
+      fetch('/meter/init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appliance_id: aid, initial_kwh: Number(val) })
+      }).then(res => res.json()).then(js => {
+        if (js.status === 'ok') {
+          document.getElementById('meterInitial').value = '';
+          // immediate refresh
+          fetchAndUpdateMeter();
+          alert('Initial meter saved');
+        } else {
+          alert('Failed to save initial meter');
+        }
+      }).catch(err => { console.error(err); alert('Network error'); });
+    }
+
+    function fetchAndUpdateMeter() {
+      fetch('/meter')
+        .then(r => r.json())
+        .then(data => {
+          // if specific selection exists, show it; otherwise show aggregate total
+          const sel = document.getElementById('meterAppliance').value;
+          if (sel && data[sel]) {
+            const d = data[sel];
+            document.getElementById('meterValue').innerText = `${d.total_kwh.toFixed(3)} kWh`;
+            document.getElementById('meterBreakdown').innerText = `Added: ${d.added_kwh.toFixed(3)} kWh | Initial: ${d.initial_kwh.toFixed(3)} kWh`;
+          } else if (data.total !== undefined) {
+            document.getElementById('meterValue').innerText = `${Number(data.total).toFixed(3)} kWh`;
+            document.getElementById('meterBreakdown').innerText = '';
+          }
+        })
+        .catch(err => console.error('Error fetching meter:', err));
+    }
+
+    document.getElementById('setMeterBtn').addEventListener('click', setInitialMeter);
+
+    // Hook into DOMContentLoaded flow
+    document.addEventListener('DOMContentLoaded', () => {
+      populateMeterSelect();
+      // render switches (unchanged)
+      renderApplianceSwitches();
+      // initial meter fetch
+      fetchAndUpdateMeter();
+      // poll meter every 5s
+      setInterval(fetchAndUpdateMeter, 5000);
+    });
+
   </script>
 </body>
 
