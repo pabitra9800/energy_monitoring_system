@@ -132,6 +132,55 @@
     }
   </style>
   <style>
+    /* Modal styles for meter settings */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      z-index: 1200;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .modal-card {
+      background: #fff;
+      padding: 18px;
+      border-radius: 12px;
+      width: 360px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+    }
+
+    .modal-card h3 {
+      margin-top: 0;
+    }
+
+    .modal-close {
+      float: right;
+      cursor: pointer;
+      font-weight: 700;
+    }
+
+    .modal-input {
+      width: 100%;
+      padding: 8px;
+      margin-top: 8px;
+      margin-bottom: 12px;
+    }
+
+    .modal-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+
+    .modal-actions button {
+      padding: 8px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+  </style>
+  <style>
     /* Appliance container row */
     .appliance-row {
       display: flex;
@@ -238,28 +287,53 @@
 
       <!-- Live Meter box -->
       <div style="width:320px;">
-        <h2>Meter — Live Reading</h2>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <h2>Meter — Live Reading</h2>
+          <button id="openMeterModalBtn"
+            style="width:30%; padding:8px; background:#00796b; color:#fff; border:none; border-radius:6px; cursor: pointer;">Set
+            initial</button>
+        </div>
         <div id="meterBox"
           style="background:#fff; padding:12px; border-radius:8px; box-shadow:0 1px 4px rgba(0,0,0,0.06);">
-          <div style="font-size:12px; color:#666; margin-bottom:6px;">Home meter (total household)</div>
+          <!-- <div style="font-size:12px; color:#666; margin-bottom:6px;">Home meter (total household)</div> -->
           <!-- single total/home meter mode: appliance id 'home' is used server-side -->
           <input type="hidden" id="meterAppliance" value="home" />
-          <div style="font-size:14px; color:#222; margin-bottom:8px;">This will represent your home's main meter total
-            (kWh)</div>
+          <!-- <div style="font-size:14px; color:#222; margin-bottom:8px;">This will represent your home's main meter total
+            (kWh)</div> -->
 
-          <div style="font-size:12px; color:#666; margin-bottom:6px;">Initial meter reading (kWh)</div>
-          <input id="meterInitial" type="number" step="0.001" min="0" placeholder="e.g. 123.456"
-            style="width:100%; padding:8px; margin-bottom:8px;" />
-
-          <button id="setMeterBtn"
+          <!-- <div style="font-size:12px; color:#666; margin-bottom:6px;">Initial meter reading (kWh)</div> -->
+          <!-- Open modal to set initial meter for cleaner UX -->
+          <!-- <button id="openMeterModalBtn"
             style="width:100%; padding:8px; background:#00796b; color:#fff; border:none; border-radius:6px;">Set
-            initial</button>
+            initial</button> -->
 
-          <hr style="margin:10px 0;" />
+          <!-- <hr style="margin:10px 0;" /> -->
 
           <div style="font-size:12px; color:#666; margin-bottom:6px;">Live meter total</div>
           <div id="meterValue" style="font-size:20px; font-weight:700;">0.000 kWh</div>
           <div id="meterBreakdown" style="font-size:12px; color:#444; margin-top:6px;">Added: 0.000 kWh</div>
+          <div id="meterLastSet" style="font-size:12px; color:#666; margin-top:6px;">Last set: —</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Meter settings modal -->
+    <div id="meterModal" class="modal-overlay">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="meterModalTitle">
+        <div style="display:flex; align-items:center; justify-content:space-between;">
+          <h3 id="meterModalTitle">Set initial meter reading</h3>
+          <span id="meterModalClose" class="modal-close">&times;</span>
+        </div>
+        <div style="font-size:13px; color:#444; margin-top:6px;">This value represents your main home meter total (kWh)
+          at the time you set it.</div>
+        <div style="margin-right: 20px">
+          <label style="margin-top:10px; display:block; font-size:12px; color:#666;">Initial meter reading (kWh)</label>
+          <input id="modalMeterInitial" class="modal-input" type="number" step="0.001" min="0"
+            placeholder="e.g. 123.456" />
+        </div>
+        <div class="modal-actions">
+          <button id="meterModalCancel" style="background:#f0f0f0; border:none;">Cancel</button>
+          <button id="meterModalSet" style="background:#00796b; color:#fff; border:none;">Set initial</button>
         </div>
       </div>
     </div>
@@ -277,8 +351,9 @@
       </div>
       <div class="card">
         <h2>Now: Top Consumer & Most Expensive</h2>
-        <p id="topConsumer" style="margin:6px 0; font-weight:600">Loading...</p>
-        <p id="mostExpensiveAppliance" style="margin:6px 0;">Calculating...</p>
+        <p id="topConsumer" class="highlight">Loading...</p>
+        <h2 style="margin-top:8px; font-size:1em">Most Expensive</h2>
+        <p id="mostExpensiveAppliance" class="highlight">Calculating...</p>
       </div>
     </div>
 
@@ -611,20 +686,31 @@
         alert('Please select an appliance and enter initial kWh');
         return;
       }
-      fetch('/meter/init', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ appliance_id: aid, initial_kwh: Number(val) })
-      }).then(res => res.json()).then(js => {
-        if (js.status === 'ok') {
-          document.getElementById('meterInitial').value = '';
-          // immediate refresh
-          fetchAndUpdateMeter();
-          alert('Initial meter saved');
-        } else {
-          alert('Failed to save initial meter');
+      // Check existing value and confirm overwrite
+      fetch('/meter').then(r => r.json()).then(existing => {
+        const cur = existing[aid];
+        let proceed = true;
+        if (cur && cur.initial_kwh !== undefined) {
+          const ts = cur.initial_ts ? new Date(cur.initial_ts).toLocaleString() : 'unknown time';
+          proceed = confirm(`Overwrite existing initial (${cur.initial_kwh} kWh set at ${ts})?`);
         }
-      }).catch(err => { console.error(err); alert('Network error'); });
+        if (!proceed) return;
+
+        fetch('/meter/init', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ appliance_id: aid, initial_kwh: Number(val) })
+        }).then(res => res.json()).then(js => {
+          if (js.status === 'ok') {
+            document.getElementById('meterInitial').value = '';
+            // immediate refresh
+            fetchAndUpdateMeter();
+            alert('Initial meter saved');
+          } else {
+            alert('Failed to save initial meter');
+          }
+        }).catch(err => { console.error(err); alert('Network error'); });
+      }).catch(err => { console.error('Error checking existing meter:', err); alert('Network error'); });
     }
 
     function fetchAndUpdateMeter() {
@@ -637,15 +723,69 @@
             const d = data[sel];
             document.getElementById('meterValue').innerText = `${d.total_kwh.toFixed(3)} kWh`;
             document.getElementById('meterBreakdown').innerText = `Added: ${d.added_kwh.toFixed(3)} kWh | Initial: ${d.initial_kwh.toFixed(3)} kWh`;
+            // show last set timestamp
+            if (d.initial_ts) {
+              try { document.getElementById('meterLastSet').innerText = `Last set: ${new Date(d.initial_ts).toLocaleString()}`; } catch (e) { document.getElementById('meterLastSet').innerText = `Last set: ${d.initial_ts}`; }
+            } else {
+              document.getElementById('meterLastSet').innerText = 'Last set: —';
+            }
           } else if (data.total !== undefined) {
             document.getElementById('meterValue').innerText = `${Number(data.total).toFixed(3)} kWh`;
             document.getElementById('meterBreakdown').innerText = '';
+            // show aggregate last-set if available (pick 'home' if present)
+            if (data.home && data.home.initial_ts) {
+              try { document.getElementById('meterLastSet').innerText = `Last set: ${new Date(data.home.initial_ts).toLocaleString()}`; } catch (e) { document.getElementById('meterLastSet').innerText = `Last set: ${data.home.initial_ts}`; }
+            } else {
+              document.getElementById('meterLastSet').innerText = 'Last set: —';
+            }
           }
         })
         .catch(err => console.error('Error fetching meter:', err));
     }
 
-    document.getElementById('setMeterBtn').addEventListener('click', setInitialMeter);
+    // open modal button
+    const openModalBtn = document.getElementById('openMeterModalBtn');
+    if (openModalBtn) openModalBtn.addEventListener('click', () => {
+      const overlay = document.getElementById('meterModal');
+      if (overlay) { overlay.style.display = 'flex'; document.getElementById('modalMeterInitial').value = ''; document.getElementById('modalMeterInitial').focus(); }
+    });
+
+    // modal controls
+    const modalClose = document.getElementById('meterModalClose');
+    const modalCancel = document.getElementById('meterModalCancel');
+    const modalSet = document.getElementById('meterModalSet');
+    const modalOverlay = document.getElementById('meterModal');
+    function closeMeterModal() { if (modalOverlay) modalOverlay.style.display = 'none'; }
+    if (modalClose) modalClose.addEventListener('click', closeMeterModal);
+    if (modalCancel) modalCancel.addEventListener('click', closeMeterModal);
+
+    // handle setting initial from modal
+    if (modalSet) modalSet.addEventListener('click', () => {
+      const aid = document.getElementById('meterAppliance').value;
+      const val = document.getElementById('modalMeterInitial').value;
+      if (!aid || val === '') { alert('Please enter an initial kWh value'); return; }
+      // check existing and confirm overwrite
+      fetch('/meter').then(r => r.json()).then(existing => {
+        const cur = existing[aid];
+        let proceed = true;
+        if (cur && cur.initial_kwh !== undefined) {
+          const ts = cur.initial_ts ? new Date(cur.initial_ts).toLocaleString() : 'unknown time';
+          proceed = confirm(`Overwrite existing initial (${cur.initial_kwh} kWh set at ${ts})?`);
+        }
+        if (!proceed) return;
+
+        fetch('/meter/init', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appliance_id: aid, initial_kwh: Number(val) }) })
+          .then(res => res.json()).then(js => {
+            if (js.status === 'ok') {
+              closeMeterModal();
+              fetchAndUpdateMeter();
+              alert('Initial meter saved');
+            } else {
+              alert('Failed to save initial meter');
+            }
+          }).catch(err => { console.error(err); alert('Network error'); });
+      }).catch(err => { console.error('Error checking existing meter:', err); alert('Network error'); });
+    });
 
     // Hook into DOMContentLoaded flow
     document.addEventListener('DOMContentLoaded', () => {

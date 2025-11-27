@@ -250,30 +250,67 @@ def meter_reading():
 
     now = datetime.now()
     # calculate added_kwh per-meter since its initial timestamp
+    latest_status_all = get_latest_status()
     for aid, doc in initials.items():
         init = float(doc.get('initial_kwh', 0.0))
         ts = doc.get('timestamp')
-        # fetch readings since timestamp
-        readings_since = get_readings_since(ts, appliance_id=aid)
-        added = calculate_energy(readings_since).get(aid, 0.0)
-
-        # add open interval energy from latest_status for this appliance (if any)
+        since_dt = None
         try:
-            latest = get_latest_status().get(aid)
-            if latest:
-                lts = latest.get('timestamp')
-                if isinstance(lts, str):
-                    lts_dt = datetime.fromisoformat(lts)
-                else:
-                    lts_dt = lts
-                duration_h = max(0.0, (now - lts_dt).total_seconds() / 3600.0)
-                pw = latest.get('power_watts', 0)
-                added += (pw / 1000.0) * duration_h
+            since_dt = datetime.fromisoformat(ts) if isinstance(ts, str) else ts
         except Exception:
-            pass
+            since_dt = datetime.now()
+
+        # For home (total meter) aggregate across all appliances since the initial timestamp
+        if aid == 'home':
+            readings_since = get_readings_since(since_dt)
+            energy_map = calculate_energy(readings_since)
+            added = sum(energy_map.values())
+
+            # add open interval energy for any appliance whose latest timestamp is after since_dt
+            try:
+                now = datetime.now()
+                for la, ld in latest_status_all.items():
+                    lts = ld.get('timestamp')
+                    try:
+                        lts_dt = datetime.fromisoformat(lts) if isinstance(lts, str) else lts
+                    except Exception:
+                        continue
+                    if lts_dt and lts_dt >= since_dt:
+                        pw = ld.get('power_watts', 0)
+                        duration_h = max(0.0, (now - lts_dt).total_seconds() / 3600.0)
+                        added += (pw / 1000.0) * duration_h
+            except Exception:
+                pass
+
+        else:
+            # per-appliance meter: get readings for that appliance since initial timestamp
+            readings_since = get_readings_since(since_dt, appliance_id=aid)
+            added = calculate_energy(readings_since).get(aid, 0.0)
+
+            # add open interval for this appliance only
+            try:
+                latest = latest_status_all.get(aid)
+                if latest:
+                    lts = latest.get('timestamp')
+                    lts_dt = datetime.fromisoformat(lts) if isinstance(lts, str) else lts
+                    if lts_dt and lts_dt >= since_dt:
+                        duration_h = max(0.0, (now - lts_dt).total_seconds() / 3600.0)
+                        pw = latest.get('power_watts', 0)
+                        added += (pw / 1000.0) * duration_h
+            except Exception:
+                pass
+
+        # format initial timestamp for API consumers
+        raw_ts = doc.get('timestamp')
+        if isinstance(raw_ts, str):
+            initial_ts = raw_ts
+        elif isinstance(raw_ts, datetime):
+            initial_ts = raw_ts.isoformat()
+        else:
+            initial_ts = None
 
         total_kwh = init + added
-        result[aid] = {"initial_kwh": round(init, 3), "added_kwh": round(added, 3), "total_kwh": round(total_kwh, 3)}
+        result[aid] = {"initial_kwh": round(init, 3), "added_kwh": round(added, 3), "total_kwh": round(total_kwh, 3), "initial_ts": initial_ts}
         total += total_kwh
 
     # If there are meters not initialized but present in energy readings, include them too
